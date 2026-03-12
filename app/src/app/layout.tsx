@@ -18,7 +18,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Virality System",
+  title: "Golden Flow",
   description: "AI-powered Instagram Reels viral content analyzer",
 };
 

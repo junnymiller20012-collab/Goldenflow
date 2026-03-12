@@ -12,7 +12,7 @@ const pageTitles: Record<string, string> = {
 
 export function TopBar() {
   const pathname = usePathname();
-  const title = pageTitles[pathname] || "Virality System";
+  const title = pageTitles[pathname] || "Golden Flow";
 
   return (
     <div className="sticky top-0 z-10 flex h-14 items-center gap-3 border-b border-white/[0.06] bg-background/80 px-6 backdrop-blur-xl">
