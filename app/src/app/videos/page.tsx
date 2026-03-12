@@ -159,8 +159,9 @@ function VideosContent() {
                   {video.thumbnail ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
-                      src={`/api/proxy-image?url=${encodeURIComponent(video.thumbnail)}`}
+                      src={video.thumbnail}
                       alt={`@${video.creator}`}
+                      crossOrigin="anonymous"
                       className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
                     />
                   ) : (
@@ -262,8 +263,9 @@ function VideosContent() {
                   {modalVideo.thumbnail ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
-                      src={`/api/proxy-image?url=${encodeURIComponent(modalVideo.thumbnail)}`}
+                      src={modalVideo.thumbnail}
                       alt={`@${modalVideo.creator}`}
+                      crossOrigin="anonymous"
                       className="h-full w-full object-cover"
                     />
                   ) : (
