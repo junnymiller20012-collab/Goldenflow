@@ -6,6 +6,7 @@ import { config } from "dotenv";
 config({ path: path.join(__dirname, "..", ".env") });
 
 const nextConfig: NextConfig = {
+  serverExternalPackages: ["fluent-ffmpeg", "@ffmpeg-installer/ffmpeg", "@ffprobe-installer/ffprobe"],
   images: {
     remotePatterns: [
       { protocol: "https", hostname: "**.cdninstagram.com" },

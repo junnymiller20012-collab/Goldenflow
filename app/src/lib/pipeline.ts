@@ -169,22 +169,22 @@ export async function runPipeline(
         const videoBuffer = Buffer.from(await videoResponse.arrayBuffer());
         const contentType = videoResponse.headers.get("content-type") || "video/mp4";
 
-        updateTask(taskId, "Uploading to Gemini");
-        log(`@${video.username} (${label}): uploading to Gemini`);
+        updateTask(taskId, "Extracting frames");
+        log(`@${video.username} (${label}): extracting frames`);
 
         const fileData = await uploadVideo(videoBuffer, contentType);
 
-        updateTask(taskId, "Gemini analyzing");
-        log(`@${video.username} (${label}): Gemini analyzing`);
+        updateTask(taskId, "Claude analyzing");
+        log(`@${video.username} (${label}): Claude analyzing`);
 
         const analysis = await analyzeVideo(
-          fileData.uri,
+          fileData.buffer,
           fileData.mimeType,
           config.analysisInstruction
         );
 
-        updateTask(taskId, "Claude generating concepts");
-        log(`@${video.username} (${label}): Claude generating concepts`);
+        updateTask(taskId, "Generating concepts");
+        log(`@${video.username} (${label}): generating concepts`);
 
         const newConcepts = await generateNewConcepts(analysis, config.newConceptsInstruction);
 

@@ -1,110 +1,97 @@
-const GEMINI_UPLOAD_URL = "https://generativelanguage.googleapis.com/upload/v1beta/files";
-const GEMINI_GENERATE_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent";
+import Anthropic from "@anthropic-ai/sdk";
+import ffmpeg from "fluent-ffmpeg";
+import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
+import ffprobeInstaller from "@ffprobe-installer/ffprobe";
+import { tmpdir } from "os";
+import { join } from "path";
+import { writeFile, readFile, unlink, mkdir, rm } from "fs/promises";
+import { v4 as uuid } from "uuid";
 
-function getApiKey(): string {
-  const key = process.env.GEMINI_API_KEY;
-  if (!key) throw new Error("GEMINI_API_KEY not set");
-  return key;
+ffmpeg.setFfmpegPath(ffmpegInstaller.path);
+ffmpeg.setFfprobePath(ffprobeInstaller.path);
+
+async function extractFrames(videoBuffer: Buffer, frameCount = 8): Promise<string[]> {
+  const tempDir = join(tmpdir(), "social-media-ai", uuid());
+  const videoPath = join(tempDir, "video.mp4");
+
+  await mkdir(tempDir, { recursive: true });
+  await writeFile(videoPath, videoBuffer);
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      ffmpeg(videoPath)
+        .screenshots({
+          count: frameCount,
+          folder: tempDir,
+          filename: "frame-%i.jpg",
+          size: "640x?",
+        })
+        .on("end", () => resolve())
+        .on("error", reject);
+    });
+
+    const frames: string[] = [];
+    for (let i = 1; i <= frameCount; i++) {
+      try {
+        const data = await readFile(join(tempDir, `frame-${i}.jpg`));
+        frames.push(data.toString("base64"));
+      } catch {
+        // Frame may not exist for short videos
+      }
+    }
+    return frames;
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
 }
 
+// Keep same signature as original gemini.ts so pipeline.ts needs minimal changes
 export async function uploadVideo(
   videoBuffer: Buffer,
   mimeType: string
-): Promise<{ uri: string; mimeType: string }> {
-  const key = getApiKey();
-
-  const response = await fetch(`${GEMINI_UPLOAD_URL}?key=${key}`, {
-    method: "POST",
-    headers: {
-      "X-Goog-Upload-Command": "start, upload, finalize",
-      "X-Goog-Upload-Header-Content-Length": String(videoBuffer.length),
-      "X-Goog-Upload-Header-Content-Type": mimeType,
-      "Content-Type": mimeType,
-    },
-    body: new Uint8Array(videoBuffer),
-  });
-
-  if (!response.ok) {
-    const text = await response.text();
-    throw new Error(`Gemini upload error ${response.status}: ${text}`);
-  }
-
-  const data = await response.json();
-  const fileName = data.file.name; // e.g. "files/abc123"
-  const fileUri = data.file.uri;
-  const fileMimeType = data.file.mimeType;
-
-  // Poll until file is ACTIVE (Gemini needs to process the upload)
-  await waitForFileActive(fileName);
-
-  return { uri: fileUri, mimeType: fileMimeType };
-}
-
-async function waitForFileActive(fileName: string, maxWaitMs = 120000): Promise<void> {
-  const key = getApiKey();
-  const start = Date.now();
-
-  while (Date.now() - start < maxWaitMs) {
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/${fileName}?key=${key}`
-    );
-
-    if (!response.ok) {
-      await new Promise((r) => setTimeout(r, 3000));
-      continue;
-    }
-
-    const data = await response.json();
-    const state = data.state;
-
-    if (state === "ACTIVE") return;
-    if (state === "FAILED") throw new Error(`Gemini file processing failed for ${fileName}`);
-
-    // Still PROCESSING — wait and retry
-    await new Promise((r) => setTimeout(r, 3000));
-  }
-
-  throw new Error(`Gemini file ${fileName} did not become ACTIVE within ${maxWaitMs / 1000}s`);
+): Promise<{ uri: string; mimeType: string; buffer: Buffer }> {
+  // No actual upload needed — return buffer for Claude analysis
+  return { uri: "", mimeType, buffer: videoBuffer };
 }
 
 export async function analyzeVideo(
-  fileUri: string,
+  fileUriOrBuffer: string | Buffer,
   mimeType: string,
   analysisPrompt: string,
   maxRetries = 3
 ): Promise<string> {
-  const key = getApiKey();
+  // Accept either the old uri string (ignored) or buffer passed via uploadVideo result
+  // pipeline.ts passes fileData which now contains buffer
+  const buffer: Buffer = typeof fileUriOrBuffer === "string"
+    ? Buffer.alloc(0)
+    : fileUriOrBuffer;
 
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     try {
-      const response = await fetch(`${GEMINI_GENERATE_URL}?key=${key}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [
-            {
-              role: "user",
-              parts: [
-                { fileData: { fileUri, mimeType } },
-                { text: analysisPrompt },
-              ],
-            },
-          ],
-        }),
+      const frames = await extractFrames(buffer);
+      if (frames.length === 0) throw new Error("No frames could be extracted from video");
+
+      const client = new Anthropic();
+      const imageBlocks: Anthropic.ImageBlockParam[] = frames.map((frame) => ({
+        type: "image",
+        source: { type: "base64", media_type: "image/jpeg", data: frame },
+      }));
+
+      const response = await client.messages.create({
+        model: "claude-sonnet-4-6",
+        max_tokens: 4096,
+        messages: [
+          {
+            role: "user",
+            content: [
+              ...imageBlocks,
+              { type: "text", text: analysisPrompt },
+            ],
+          },
+        ],
       });
 
-      if (!response.ok) {
-        const text = await response.text();
-        if (attempt < maxRetries - 1) {
-          await new Promise((r) => setTimeout(r, 5000));
-          continue;
-        }
-        throw new Error(`Gemini analysis error ${response.status}: ${text}`);
-      }
-
-      const data = await response.json();
-      const text = data.candidates?.[0]?.content?.parts?.[0]?.text || "";
-      // Strip everything before first # (same as n8n workflow)
+      const text = response.content[0].type === "text" ? response.content[0].text : "";
       const hashIndex = text.indexOf("#");
       return hashIndex >= 0 ? text.substring(hashIndex) : text;
     } catch (error) {
@@ -116,5 +103,5 @@ export async function analyzeVideo(
     }
   }
 
-  throw new Error("Gemini analysis failed after retries");
+  throw new Error("Video analysis failed after retries");
 }
